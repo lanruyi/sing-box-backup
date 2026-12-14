@@ -47,7 +47,10 @@ jobs:
         cp -rf ./tmp/sing-box/.fpm_openwrt ./
         cp -rf ./tmp/sing-box/.fpm_pacman ./
         cp -rf ./tmp/sing-box/.fpm_systemd ./
+        cp -rf ./tmp/sing-box/AI_POLICY.md ./
+        cp -rf ./tmp/sing-box/CONTRIBUTING.md ./
         cp -rf ./tmp/sing-box/Dockerfile ./
+        cp -rf ./tmp/sing-box/Dockerfile.binary ./
         cp -rf ./tmp/sing-box/LICENSE ./
         cp -rf ./tmp/sing-box/Makefile ./
         cp -rf ./tmp/sing-box/README.md ./
@@ -58,10 +61,9 @@ jobs:
         cp -rf ./tmp/sing-box/debug_unix.go ./
         cp -rf ./tmp/sing-box/go.mod ./
         cp -rf ./tmp/sing-box/go.sum ./
-        cp -rf ./tmp/sing-box/mkdocs.yml ./
     - name: Apply commit changes
       run: |
-        git add ./adapter/ ./clients/ ./cmd/ ./common/ ./constant/ ./daemon/ ./dns/ ./docs/ ./experimental/ ./include/ ./log/ ./option/ ./protocol/ ./release/ ./route/ ./service/ ./test/ ./transport/ ./.fpm_openwrt ./.fpm_pacman ./.fpm_systemd ./Dockerfile ./LICENSE ./Makefile ./README.md ./box.go ./debug.go ./debug_http.go ./debug_stub.go ./debug_unix.go ./go.mod ./go.sum ./mkdocs.yml
+        git add ./adapter/ ./clients/ ./cmd/ ./common/ ./constant/ ./daemon/ ./dns/ ./docs/ ./experimental/ ./include/ ./log/ ./option/ ./protocol/ ./release/ ./route/ ./service/ ./test/ ./transport/ ./.fpm_openwrt ./.fpm_pacman ./.fpm_systemd ./AI_POLICY.md ./CONTRIBUTING.md ./Dockerfile ./Dockerfile.binary ./LICENSE ./Makefile ./README.md ./box.go ./debug.go ./debug_http.go ./debug_stub.go ./debug_unix.go ./go.mod ./go.sum
         echo -e "[bot] sing-box: update\n\nlatest commit: $(cat ./tmp/sing-box/.git/refs/heads/main)" > ./tmp/message
         git commit --file="./tmp/message" || exit 0
     - name: Push Commits

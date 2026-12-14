@@ -1,91 +1,13 @@
 package libbox
 
 import (
-	"bufio"
-	"net"
+	"cmp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/sagernet/sing-box/experimental/clashapi"
-	"github.com/sagernet/sing-box/experimental/clashapi/trafficontrol"
-	"github.com/sagernet/sing/common/binary"
-	E "github.com/sagernet/sing/common/exceptions"
-	M "github.com/sagernet/sing/common/metadata"
-	"github.com/sagernet/sing/common/varbin"
-
-	"github.com/gofrs/uuid/v5"
+	"github.com/sagernet/sing-box/daemon"
 )
-
-func (c *CommandClient) handleConnectionsConn(conn net.Conn) {
-	defer conn.Close()
-	reader := bufio.NewReader(conn)
-	var (
-		rawConnections []Connection
-		connections    Connections
-	)
-	for {
-		rawConnections = nil
-		err := varbin.Read(reader, binary.BigEndian, &rawConnections)
-		if err != nil {
-			c.handler.Disconnected(err.Error())
-			return
-		}
-		connections.input = rawConnections
-		c.handler.WriteConnections(&connections)
-	}
-}
-
-func (s *CommandServer) handleConnectionsConn(conn net.Conn) error {
-	var interval int64
-	err := binary.Read(conn, binary.BigEndian, &interval)
-	if err != nil {
-		return E.Cause(err, "read interval")
-	}
-	ticker := time.NewTicker(time.Duration(interval))
-	defer ticker.Stop()
-	ctx := connKeepAlive(conn)
-	var trafficManager *trafficontrol.Manager
-	for {
-		service := s.service
-		if service != nil {
-			trafficManager = service.clashServer.(*clashapi.Server).TrafficManager()
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-	var (
-		connections    = make(map[uuid.UUID]*Connection)
-		outConnections []Connection
-	)
-	writer := bufio.NewWriter(conn)
-	for {
-		outConnections = outConnections[:0]
-		for _, connection := range trafficManager.Connections() {
-			outConnections = append(outConnections, newConnection(connections, connection, false))
-		}
-		for _, connection := range trafficManager.ClosedConnections() {
-			outConnections = append(outConnections, newConnection(connections, connection, true))
-		}
-		err = varbin.Write(writer, binary.BigEndian, outConnections)
-		if err != nil {
-			return err
-		}
-		err = writer.Flush()
-		if err != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-}
 
 const (
 	ConnectionStateAll = iota
@@ -93,177 +15,203 @@ const (
 	ConnectionStateClosed
 )
 
+const (
+	ConnectionSortByDate = iota
+	ConnectionSortByTraffic
+	ConnectionSortByTrafficTotal
+)
+
+const closedConnectionMaxAge = int64(5 * time.Minute / time.Millisecond)
+
+type ConnectionEvents struct {
+	batch *daemon.ConnectionEvents
+}
+
 type Connections struct {
-	input    []Connection
-	filtered []Connection
+	connections map[string]*Connection
 }
 
-func (c *Connections) FilterState(state int32) {
-	c.filtered = c.filtered[:0]
-	switch state {
-	case ConnectionStateAll:
-		c.filtered = append(c.filtered, c.input...)
-	case ConnectionStateActive:
-		for _, connection := range c.input {
-			if connection.ClosedAt == 0 {
-				c.filtered = append(c.filtered, connection)
+func NewConnections() *Connections {
+	return &Connections{
+		connections: make(map[string]*Connection),
+	}
+}
+
+func (c *Connections) ApplyEvents(events *ConnectionEvents) {
+	if events == nil || events.batch == nil {
+		return
+	}
+	if events.batch.Reset_ {
+		clear(c.connections)
+	}
+	for _, event := range events.batch.Events {
+		if event == nil {
+			continue
+		}
+		switch event.Type {
+		case daemon.ConnectionEventType_CONNECTION_EVENT_NEW:
+			if event.Connection != nil {
+				c.connections[event.Id] = connectionFromGRPC(event.Connection)
+			}
+		case daemon.ConnectionEventType_CONNECTION_EVENT_UPDATE:
+			if conn := c.connections[event.Id]; conn != nil {
+				conn.Uplink = event.UplinkDelta
+				conn.Downlink = event.DownlinkDelta
+				conn.UplinkTotal += event.UplinkDelta
+				conn.DownlinkTotal += event.DownlinkDelta
+			}
+		case daemon.ConnectionEventType_CONNECTION_EVENT_CLOSED:
+			conn := c.connections[event.Id]
+			if event.Connection != nil {
+				conn = connectionFromGRPC(event.Connection)
+				c.connections[event.Id] = conn
+			}
+			if conn != nil {
+				conn.ClosedAt = event.ClosedAt
+				conn.Uplink = 0
+				conn.Downlink = 0
 			}
 		}
-	case ConnectionStateClosed:
-		for _, connection := range c.input {
-			if connection.ClosedAt != 0 {
-				c.filtered = append(c.filtered, connection)
-			}
+	}
+	cutoff := time.Now().UnixMilli() - closedConnectionMaxAge
+	for id, conn := range c.connections {
+		if conn.ClosedAt != 0 && conn.ClosedAt < cutoff {
+			delete(c.connections, id)
 		}
 	}
 }
 
-func (c *Connections) SortByDate() {
-	slices.SortStableFunc(c.filtered, func(x, y Connection) int {
-		if x.CreatedAt < y.CreatedAt {
-			return 1
-		} else if x.CreatedAt > y.CreatedAt {
-			return -1
-		} else {
-			return strings.Compare(y.ID, x.ID)
-		}
-	})
-}
-
-func (c *Connections) SortByTraffic() {
-	slices.SortStableFunc(c.filtered, func(x, y Connection) int {
-		xTraffic := x.Uplink + x.Downlink
-		yTraffic := y.Uplink + y.Downlink
-		if xTraffic < yTraffic {
-			return 1
-		} else if xTraffic > yTraffic {
-			return -1
-		} else {
-			return strings.Compare(y.ID, x.ID)
-		}
-	})
-}
-
-func (c *Connections) SortByTrafficTotal() {
-	slices.SortStableFunc(c.filtered, func(x, y Connection) int {
-		xTraffic := x.UplinkTotal + x.DownlinkTotal
-		yTraffic := y.UplinkTotal + y.DownlinkTotal
-		if xTraffic < yTraffic {
-			return 1
-		} else if xTraffic > yTraffic {
-			return -1
-		} else {
-			return strings.Compare(y.ID, x.ID)
-		}
-	})
-}
-
-func (c *Connections) Iterator() ConnectionIterator {
-	return newPtrIterator(c.filtered)
-}
-
-type Connection struct {
-	ID            string
-	Inbound       string
-	InboundType   string
-	IPVersion     int32
-	Network       string
-	Source        string
-	Destination   string
-	Domain        string
-	Protocol      string
-	User          string
-	FromOutbound  string
-	CreatedAt     int64
-	ClosedAt      int64
-	Uplink        int64
-	Downlink      int64
-	UplinkTotal   int64
-	DownlinkTotal int64
-	Rule          string
-	Outbound      string
-	OutboundType  string
-	ChainList     []string
-}
-
-func (c *Connection) Chain() StringIterator {
-	return newIterator(c.ChainList)
-}
-
-func (c *Connection) DisplayDestination() string {
-	destination := M.ParseSocksaddr(c.Destination)
-	if destination.IsIP() && c.Domain != "" {
-		destination = M.Socksaddr{
-			Fqdn: c.Domain,
-			Port: destination.Port,
-		}
-		return destination.String()
+func (c *Connections) Get(id string) Connection {
+	if conn := c.connections[id]; conn != nil {
+		return *conn
 	}
-	return c.Destination
+	return Connection{}
 }
 
-type ConnectionIterator interface {
-	Next() *Connection
-	HasNext() bool
+type ConnectionPage struct {
+	Items     []Connection
+	Total     int32
+	HasActive bool
 }
 
-func newConnection(connections map[uuid.UUID]*Connection, metadata trafficontrol.TrackerMetadata, isClosed bool) Connection {
-	if oldConnection, loaded := connections[metadata.ID]; loaded {
-		if isClosed {
-			if oldConnection.ClosedAt == 0 {
-				oldConnection.Uplink = 0
-				oldConnection.Downlink = 0
-				oldConnection.ClosedAt = metadata.ClosedAt.UnixMilli()
-			}
-			return *oldConnection
+func (c *Connections) Query(state, order int32, search string, limit int32) ConnectionPage {
+	compare := compareDate
+	switch order {
+	case ConnectionSortByTraffic:
+		compare = compareTraffic
+	case ConnectionSortByTrafficTotal:
+		compare = compareTrafficTotal
+	}
+	terms := strings.Fields(strings.ToLower(search))
+	var page ConnectionPage
+	var matched []*Connection
+	for _, conn := range c.connections {
+		if conn.OutboundType == "dns" {
+			continue
 		}
-		lastUplink := oldConnection.UplinkTotal
-		lastDownlink := oldConnection.DownlinkTotal
-		uplinkTotal := metadata.Upload.Load()
-		downlinkTotal := metadata.Download.Load()
-		oldConnection.Uplink = uplinkTotal - lastUplink
-		oldConnection.Downlink = downlinkTotal - lastDownlink
-		oldConnection.UplinkTotal = uplinkTotal
-		oldConnection.DownlinkTotal = downlinkTotal
-		return *oldConnection
+		active := conn.ClosedAt == 0
+		if active {
+			page.HasActive = true
+		}
+		if state == ConnectionStateActive && !active || state == ConnectionStateClosed && active {
+			continue
+		}
+		if conn.matches(terms) {
+			matched = append(matched, conn)
+		}
 	}
-	var rule string
-	if metadata.Rule != nil {
-		rule = metadata.Rule.String()
+	slices.SortFunc(matched, compare)
+	page.Total = int32(len(matched))
+	if limit > 0 && page.Total > limit {
+		matched = matched[:limit]
 	}
-	uplinkTotal := metadata.Upload.Load()
-	downlinkTotal := metadata.Download.Load()
-	uplink := uplinkTotal
-	downlink := downlinkTotal
-	var closedAt int64
-	if !metadata.ClosedAt.IsZero() {
-		closedAt = metadata.ClosedAt.UnixMilli()
-		uplink = 0
-		downlink = 0
+	page.Items = make([]Connection, len(matched))
+	for i, conn := range matched {
+		page.Items[i] = *conn
 	}
-	connection := Connection{
-		ID:            metadata.ID.String(),
-		Inbound:       metadata.Metadata.Inbound,
-		InboundType:   metadata.Metadata.InboundType,
-		IPVersion:     int32(metadata.Metadata.IPVersion),
-		Network:       metadata.Metadata.Network,
-		Source:        metadata.Metadata.Source.String(),
-		Destination:   metadata.Metadata.Destination.String(),
-		Domain:        metadata.Metadata.Domain,
-		Protocol:      metadata.Metadata.Protocol,
-		User:          metadata.Metadata.User,
-		FromOutbound:  metadata.Metadata.Outbound,
-		CreatedAt:     metadata.CreatedAt.UnixMilli(),
-		ClosedAt:      closedAt,
-		Uplink:        uplink,
-		Downlink:      downlink,
-		UplinkTotal:   uplinkTotal,
-		DownlinkTotal: downlinkTotal,
-		Rule:          rule,
-		Outbound:      metadata.Outbound,
-		OutboundType:  metadata.OutboundType,
-		ChainList:     metadata.Chain,
+	return page
+}
+
+func compareDate(a, b *Connection) int {
+	if a.CreatedAt != b.CreatedAt {
+		return cmp.Compare(b.CreatedAt, a.CreatedAt)
 	}
-	connections[metadata.ID] = &connection
-	return connection
+	return strings.Compare(b.ID, a.ID)
+}
+
+func compareTraffic(a, b *Connection) int {
+	x, y := a.Uplink+a.Downlink, b.Uplink+b.Downlink
+	if x != y {
+		return cmp.Compare(y, x)
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func compareTrafficTotal(a, b *Connection) int {
+	x, y := a.UplinkTotal+a.DownlinkTotal, b.UplinkTotal+b.DownlinkTotal
+	if x != y {
+		return cmp.Compare(y, x)
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func (c *Connection) matches(terms []string) bool {
+	for _, term := range terms {
+		if !c.matchesTerm(term) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Connection) matchesTerm(term string) bool {
+	if field, value, ok := strings.Cut(term, ":"); ok {
+		switch field {
+		case "network":
+			return strings.EqualFold(c.Network, value)
+		case "protocol":
+			return strings.EqualFold(c.Protocol, value)
+		case "inbound":
+			return containsFold(c.Inbound, value)
+		case "inbound.type":
+			return strings.EqualFold(c.InboundType, value)
+		case "source":
+			return containsFold(c.Source, value)
+		case "destination":
+			return containsFold(c.Destination, value)
+		case "domain":
+			return containsFold(c.Domain, value)
+		case "user":
+			return containsFold(c.User, value)
+		case "rule":
+			return containsFold(c.Rule, value)
+		case "outbound":
+			return containsFold(c.Outbound, value)
+		case "outbound.type":
+			return strings.EqualFold(c.OutboundType, value)
+		case "chain":
+			return anyContainsFold(c.Chain, value)
+		case "process":
+			return containsFold(c.ProcessInfo.ProcessPath, value)
+		case "package":
+			return anyContainsFold(c.ProcessInfo.PackageNames, value)
+		}
+	}
+	return containsFold(c.Destination, term) || containsFold(c.DisplayDestination, term) ||
+		containsFold(c.Domain, term) || containsFold(c.Source, term) ||
+		containsFold(c.Outbound, term) || containsFold(c.Rule, term) ||
+		containsFold(c.ProcessInfo.ProcessPath, term) || anyContainsFold(c.ProcessInfo.PackageNames, term)
+}
+
+func containsFold(text, lower string) bool {
+	return strings.Contains(strings.ToLower(text), lower)
+}
+
+func anyContainsFold(texts []string, lower string) bool {
+	for _, text := range texts {
+		if containsFold(text, lower) {
+			return true
+		}
+	}
+	return false
 }

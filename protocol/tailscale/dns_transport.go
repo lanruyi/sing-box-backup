@@ -29,6 +29,7 @@ import (
 var (
 	_ adapter.DNSTransportWithPreferredDomain = (*DNSTransport)(nil)
 	_ adapter.DNSTransportWithConfiguration   = (*DNSTransport)(nil)
+	_ adapter.DNSTransportWithEnvironment     = (*DNSTransport)(nil)
 )
 
 func RegistryTransport(registry *dns.TransportRegistry) {
@@ -101,29 +102,38 @@ func (t *DNSTransport) SearchDomains() []string {
 	return t.endpoint.client.Snapshot().DNS.SearchDomains
 }
 
+func (t *DNSTransport) Environment() []string {
+	return t.endpoint.client.Snapshot().DNS.Environment()
+}
+
 func (t *DNSTransport) PreferredDomain(domain string) bool {
 	return t.endpoint.client.Snapshot().DNS.Preferred(domain, t.acceptSearchDomain)
 }
 
 func (t *DNSTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
-	done := make(chan struct{})
-	var (
-		response *mDNS.Msg
-		err      error
-	)
-	t.ExchangeAsync(ctx, message, func(callbackResponse *mDNS.Msg, callbackErr error) {
-		response = callbackResponse
-		err = callbackErr
-		close(done)
-	})
-	<-done
-	return response, err
+	return transport.ExchangeSync(ctx, t, message)
 }
 
 func (t *DNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
 	if len(message.Question) != 1 {
 		callback(nil, os.ErrInvalid)
 		return
+	}
+	if t.endpoint.onDemand {
+		active, cancel, err := t.endpoint.ActiveContext(ctx)
+		if err != nil {
+			callback(nil, err)
+			return
+		}
+		ctx = active
+		complete := callback
+		callback = func(response *mDNS.Msg, err error) {
+			if activeErr := active.Err(); activeErr != nil {
+				response, err = nil, activeErr
+			}
+			cancel()
+			complete(response, err)
+		}
 	}
 	config := t.endpoint.client.Snapshot().DNS
 	if t.acceptSearchDomain && mDNS.CountLabel(message.Question[0].Name) == 1 {

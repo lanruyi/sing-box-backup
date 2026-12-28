@@ -60,7 +60,6 @@ func (e *Endpoint) SetNetBirdNetworks(ctx context.Context, networkIDs []string, 
 }
 
 func (e *Endpoint) Login(ctx context.Context) error {
-	e.client.SetSuspended(false)
 	return e.client.Login(ctx)
 }
 
@@ -74,10 +73,11 @@ func (e *Endpoint) Logout(ctx context.Context) error {
 
 func (e *Endpoint) convertStatus(snapshot *netbird.Snapshot) *adapter.NetBirdStatus {
 	result := &adapter.NetBirdStatus{
-		VPN:       e.vpnStatus(snapshot),
-		ExitNode:  e.convertExitStatus(snapshot),
-		ExitNodes: common.Map(snapshot.ExitNodes(), convertNetwork),
-		Networks:  common.Map(snapshot.Networks(), convertNetwork),
+		VPN:        e.vpnStatus(snapshot),
+		Registered: snapshot.Registered,
+		ExitNode:   e.convertExitStatus(snapshot),
+		ExitNodes:  common.Map(snapshot.ExitNodes(), convertNetwork),
+		Networks:   common.Map(snapshot.Networks(), convertNetwork),
 	}
 	network := snapshot.Network
 	if network == nil {

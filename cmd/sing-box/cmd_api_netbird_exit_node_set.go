@@ -27,13 +27,13 @@ func runAPINetBirdExitNodeSet(selector string) error {
 		return err
 	}
 	defer clientConn.Close()
-	endpoint, err := fetchNetBirdStatus(client)
+	endpoint, err := fetchNetBirdStatus(client, true)
 	if err != nil {
 		return err
 	}
 	selection := &daemon.NetBirdExitNodeSelection{Mode: adapter.NetBirdExitNetwork, NetworkID: selector}
 	if !common.Any(endpoint.GetExitNodes(), func(it *daemon.NetBirdNetwork) bool { return it.GetId() == selector }) {
-		entry, err := resolveNetBirdPeer(netbirdPeerEntries(endpoint), selector)
+		entry, err := resolvePeer(netbirdPeerEntries(endpoint), selector)
 		if err != nil {
 			return err
 		}

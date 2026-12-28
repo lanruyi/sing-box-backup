@@ -72,6 +72,10 @@ func (s *StartedService) SubscribeNetBirdStatus(request *NetBirdStatusRequest, s
 }
 
 func netbirdStatusToProto(tag string, current *adapter.NetBirdStatus, selectedLocale *locale.Locale) *NetBirdEndpointStatus {
+	if current.VPN.Suspended {
+		vpn := adapter.VPNStatus{ProtocolName: current.VPN.ProtocolName, Suspended: true}
+		return &NetBirdEndpointStatus{Status: vpnEndpointStatusToProto(tag, C.TypeNetBird, vpn, selectedLocale)}
+	}
 	result := &NetBirdEndpointStatus{
 		Status:     vpnEndpointStatusToProto(tag, C.TypeNetBird, current.VPN, selectedLocale),
 		Registered: current.Registered,

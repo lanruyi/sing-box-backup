@@ -36,7 +36,6 @@ import (
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
-	F "github.com/sagernet/sing/common/format"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -239,23 +238,22 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		endpoint:               tailscaleEndpoint,
 	}
 	tailscaleEndpoint.deviceOptions = device.Options{
-		Context:              ctx,
-		Logger:               logger,
-		System:               options.SystemInterface,
-		Handler:              tailscaleEndpoint,
-		TCPCongestionControl: options.CongestionControl,
-		UDPTimeout:           cmp.Or(time.Duration(options.UDPTimeout), C.UDPTimeout),
-		ICMPTimeout:          C.ICMPTimeout,
-		InterfaceFinder:      networkManager.InterfaceFinder(),
-		Name:                 options.SystemInterfaceName,
-		NamePrefix:           "tailscale",
-		MTU:                  mtu,
-		PacketFrontHeadroom:  tailscale.PacketFrontHeadroom,
-		PacketRearHeadroom:   tailscale.PacketRearHeadroom,
-		RouteByDestination:   client.OutboundQueue,
-		StackFlow:            tailscaleEndpoint.isStackFlow,
-		InterfaceRoute:       true,
-		Configuration:        device.Configuration{MTU: mtu},
+		Context:             ctx,
+		Logger:              logger,
+		System:              options.SystemInterface,
+		Handler:             tailscaleEndpoint,
+		UDPTimeout:          cmp.Or(time.Duration(options.UDPTimeout), C.UDPTimeout),
+		ICMPTimeout:         C.ICMPTimeout,
+		InterfaceFinder:     networkManager.InterfaceFinder(),
+		Name:                options.SystemInterfaceName,
+		NamePrefix:          "tailscale",
+		MTU:                 mtu,
+		PacketFrontHeadroom: tailscale.PacketFrontHeadroom,
+		PacketRearHeadroom:  tailscale.PacketRearHeadroom,
+		RouteByDestination:  client.OutboundQueue,
+		StackFlow:           tailscaleEndpoint.isStackFlow,
+		InterfaceRoute:      true,
+		Configuration:       device.Configuration{MTU: mtu},
 	}
 	return tailscaleEndpoint, nil
 }
@@ -393,7 +391,6 @@ func (t *Endpoint) start(scope *adapter.Scope) error {
 		SSHHostKeys:      sshHostKeys,
 		ExchangePeerDNS:  t.exchangePeerDNS,
 		ExchangeMagicDNS: t.magicDNS.Exchange,
-		OnBrowseURL:      t.notifyAuthentication,
 		Configure:        t.configure,
 		WriteInbound:     t.device.WriteInboundBuffers,
 		NewOutboundQueue: t.device.NewOutboundQueue,
@@ -421,38 +418,12 @@ func (t *Endpoint) configure(config tailscale.InterfaceConfig) error {
 	})
 }
 
-const authenticationNotificationTypeID = 10
-
-func (t *Endpoint) notifyAuthentication(url string) {
-	if t.suspended.Load() || t.platformInterface == nil || !t.platformInterface.UsePlatformNotification() {
-		return
-	}
-	err := t.platformInterface.SendNotification(&adapter.Notification{
-		Identifier: "tailscale-authentication/" + t.Tag(),
-		TypeName:   "Tailscale Authentication Notifications",
-		TypeID:     authenticationNotificationTypeID,
-		Title:      "Tailscale Authentication",
-		Body:       F.ToString("Tailscale outbound[", t.Tag(), "] is waiting for authentication."),
-		OpenURL:    url,
-	})
-	if err != nil {
-		t.logger.Error("send authentication notification: ", err)
-	}
-}
-
 func (t *Endpoint) exchangePeerDNS(ctx context.Context, source netip.AddrPort, query *mDNS.Msg) (*mDNS.Msg, error) {
 	var metadata adapter.InboundContext
 	metadata.Inbound = t.Tag()
 	metadata.InboundType = t.Type()
 	metadata.Source = M.SocksaddrFromNetIP(source)
 	return t.dnsRouter.Exchange(adapter.WithContext(ctx, &metadata), query, adapter.DNSQueryOptions{})
-}
-
-func (t *Endpoint) ActiveContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if t.suspended.Load() {
-		return nil, nil, endpoint.ErrSuspended
-	}
-	return t.client.ActiveContext(ctx)
 }
 
 func (t *Endpoint) SetTailscaleExitNode(ctx context.Context, stableID string) error {
@@ -499,14 +470,8 @@ func (t *Endpoint) SetKeepIdleConnections(keep bool) {
 		return
 	}
 	t.client.SetSuspended(!keep)
-	if keep || !t.started.Load() {
-		return
-	}
-	t.resetResolvers()
-	if t.platformInterface != nil && t.platformInterface.UsePlatformNotification() {
-		if err := t.platformInterface.CancelNotification("tailscale-authentication/"+t.Tag(), authenticationNotificationTypeID); err != nil {
-			t.logger.Error("cancel authentication notification: ", err)
-		}
+	if !keep && t.started.Load() {
+		t.resetResolvers()
 	}
 }
 

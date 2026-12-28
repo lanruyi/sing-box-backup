@@ -201,11 +201,6 @@ func (s *StartedService) SendTaildropFiles(
 		return err
 	}
 
-	streamCtx, cancel, err := provider.ActiveContext(streamCtx)
-	if err != nil {
-		return err
-	}
-	defer cancel()
 	var sendAccess sync.Mutex
 	sendMessage := func(message *TaildropSendServerMessage) {
 		sendAccess.Lock()
@@ -329,7 +324,8 @@ func (s *StartedService) DownloadTaildropFile(
 	request *DownloadTaildropFileRequest,
 	server grpc.ServerStreamingServer[DownloadTaildropFileChunk],
 ) error {
-	err := s.waitForStarted(server.Context())
+	ctx := server.Context()
+	err := s.waitForStarted(ctx)
 	if err != nil {
 		return err
 	}
@@ -341,11 +337,6 @@ func (s *StartedService) DownloadTaildropFile(
 	if err != nil {
 		return err
 	}
-	ctx, cancel, err := provider.ActiveContext(server.Context())
-	if err != nil {
-		return err
-	}
-	defer cancel()
 	file, size, err := provider.OpenTaildropFile(request.Name)
 	if err != nil {
 		return taildropError(err)

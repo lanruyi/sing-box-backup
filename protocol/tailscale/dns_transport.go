@@ -119,22 +119,6 @@ func (t *DNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, cal
 		callback(nil, os.ErrInvalid)
 		return
 	}
-	if t.endpoint.onDemand {
-		active, cancel, err := t.endpoint.ActiveContext(ctx)
-		if err != nil {
-			callback(nil, err)
-			return
-		}
-		ctx = active
-		complete := callback
-		callback = func(response *mDNS.Msg, err error) {
-			if activeErr := active.Err(); activeErr != nil {
-				response, err = nil, activeErr
-			}
-			cancel()
-			complete(response, err)
-		}
-	}
 	config := t.endpoint.client.Snapshot().DNS
 	if t.acceptSearchDomain && mDNS.CountLabel(message.Question[0].Name) == 1 {
 		t.exchangeWithSearchDomains(ctx, config, message, callback)

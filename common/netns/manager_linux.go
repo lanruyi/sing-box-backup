@@ -128,12 +128,15 @@ func (m *Manager) InterfaceFinder(nameOrPath string) (control.InterfaceFinder, t
 	if current, ok := m.interfaces[path]; ok {
 		return current.finder, current.monitor, nil
 	}
-	finder := tun.NewNetworkNamespaceInterfaceFinder(path)
+	ctx := m.scope.Context()
+	finder := control.NewInterfaceFinder(func() ([]control.Interface, error) {
+		return listener.ListenNetworkNamespace(ctx, path, control.Interfaces)
+	})
 	networkMonitor, err := tun.NewNetworkUpdateMonitor(m.logger)
 	if err != nil {
 		return nil, nil, err
 	}
-	_, err = listener.ListenNetworkNamespace(m.scope.Context(), path, func() (struct{}, error) {
+	_, err = listener.ListenNetworkNamespace(ctx, path, func() (struct{}, error) {
 		return struct{}{}, networkMonitor.Start()
 	})
 	if err != nil {

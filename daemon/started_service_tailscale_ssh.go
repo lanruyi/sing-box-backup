@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -63,14 +62,7 @@ func (s *StartedService) StartTailscaleSSHSession(
 
 	peerAddr := M.ParseSocksaddrHostPort(start.PeerAddress, 22)
 
-	provider, loaded := endpoint.(adapter.TailscaleEndpoint)
-	if !loaded {
-		return E.New("endpoint does not support tailscale")
-	}
-	sessionCtx, cancel, err := provider.ActiveContext(ctx)
-	if err != nil {
-		return err
-	}
+	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var sendAccess sync.Mutex

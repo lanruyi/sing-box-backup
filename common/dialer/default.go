@@ -514,9 +514,7 @@ func (d *DefaultDialer) UDPListenerControl() control.Func {
 }
 
 func (d *DefaultDialer) OpenUDP(ctx context.Context, network string, open func(bindAddress netip.Addr, control control.Func) error) (*control.Interface, error) {
-	var entered bool
-	selected, err := listener.ListenNetworkNamespace(ctx, d.netns, func() (*control.Interface, error) {
-		entered = true
+	return listener.ListenNetworkNamespace(ctx, d.netns, func() (*control.Interface, error) {
 		local, err := d.localAddress(network == N.NetworkUDP+"6", 0)
 		if err != nil {
 			return nil, err
@@ -539,10 +537,6 @@ func (d *DefaultDialer) OpenUDP(ctx context.Context, network string, open func(b
 		}
 		return selected, err
 	})
-	if !entered && errors.Is(err, syscall.ENOENT) {
-		return nil, E.Cause1(syscall.ENETDOWN, err)
-	}
-	return selected, err
 }
 
 func (d *DefaultDialer) NewUDPListenerConn(logger logger.Logger, network string, conn *net.UDPConn) net.PacketConn {

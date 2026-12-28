@@ -214,20 +214,19 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	networkManager := service.FromContext[adapter.NetworkManager](ctx)
 	ep.network = networkManager
 	ep.deviceOptions = device.Options{
-		Context:              ctx,
-		Logger:               logger,
-		System:               options.System,
-		Handler:              ep,
-		TCPCongestionControl: options.CongestionControl,
-		UDPTimeout:           udpTimeout,
-		ICMPTimeout:          C.ICMPTimeout,
-		UDPMapping:           tun.NATMapping(options.UDPMapping),
-		UDPFiltering:         tun.NATFiltering(options.UDPFiltering),
-		UDPNATMax:            options.UDPNATMax,
-		InterfaceFinder:      networkManager.InterfaceFinder(),
-		Name:                 options.Name,
-		NamePrefix:           "wg",
-		MTU:                  mtu,
+		Context:         ctx,
+		Logger:          logger,
+		System:          options.System,
+		Handler:         ep,
+		UDPTimeout:      udpTimeout,
+		ICMPTimeout:     C.ICMPTimeout,
+		UDPMapping:      tun.NATMapping(options.UDPMapping),
+		UDPFiltering:    tun.NATFiltering(options.UDPFiltering),
+		UDPNATMax:       options.UDPNATMax,
+		InterfaceFinder: networkManager.InterfaceFinder(),
+		Name:            options.Name,
+		NamePrefix:      "wg",
+		MTU:             mtu,
 		Configuration: device.Configuration{
 			MTU:     mtu,
 			Address: options.Address,
@@ -401,8 +400,6 @@ func (w *Endpoint) start(scope *adapter.Scope) error {
 		if err != nil {
 			return err
 		}
-	} else {
-		w.link.Suspend()
 	}
 	w.active = true
 	return nil

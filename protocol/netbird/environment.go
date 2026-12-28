@@ -9,6 +9,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/process"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-netbird"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -19,7 +21,7 @@ import (
 
 func (e *Endpoint) newEnvironment() (netbird.Environment, error) {
 	platformInterface := service.FromContext[adapter.PlatformInterface](e.ctx)
-	if platformInterface != nil && platformInterface.UsePlatformNetworkInterfaces() {
+	if e.network.InterfaceMonitor() == nil || platformInterface != nil && platformInterface.UsePlatformNetworkInterfaces() {
 		err := e.network.UpdateInterfaces()
 		if err != nil {
 			return netbird.Environment{}, err
@@ -68,7 +70,11 @@ func (e *Endpoint) newEnvironment() (netbird.Environment, error) {
 		Relay:   relayService,
 		Peer:    peer,
 	}
-	e.setPosture(&environment.Host)
+	if C.IsLinux && !C.IsAndroid || C.IsDarwin && !C.IsIos || C.IsWindows {
+		environment.Host.RunningProcesses = func(_ context.Context, paths []string) ([]string, error) {
+			return process.FindRunning(paths)
+		}
+	}
 	return environment, nil
 }
 

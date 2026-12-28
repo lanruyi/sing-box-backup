@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -47,10 +46,10 @@ func readNetBirdStatus() (*daemon.NetBirdEndpointStatus, error) {
 		return nil, err
 	}
 	defer clientConn.Close()
-	return fetchNetBirdStatus(client, false)
+	return fetchNetBirdStatus(client)
 }
 
-func fetchNetBirdStatus(client daemon.StartedServiceClient, requireActive bool) (*daemon.NetBirdEndpointStatus, error) {
+func fetchNetBirdStatus(client daemon.StartedServiceClient) (*daemon.NetBirdEndpointStatus, error) {
 	ctx, cancel := context.WithCancel(globalCtx)
 	defer cancel()
 	stream, err := client.SubscribeNetBirdStatus(ctx, &daemon.NetBirdStatusRequest{EndpointTag: commandAPINetBirdFlagEndpoint})
@@ -62,11 +61,7 @@ func fetchNetBirdStatus(client daemon.StartedServiceClient, requireActive bool) 
 		return nil, err
 	}
 	if status.Status.State == adapter.VPNStateSuspended {
-		message := "endpoint " + status.Status.EndpointTag + " is suspended"
-		if requireActive {
-			return nil, E.New(message)
-		}
-		os.Stderr.WriteString(message + "\n")
+		return nil, E.New("endpoint ", status.Status.EndpointTag, " is suspended")
 	}
 	return status, nil
 }

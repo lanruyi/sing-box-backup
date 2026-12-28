@@ -21,7 +21,7 @@ import (
 func newEnvironment(ctx context.Context, logger logger.ContextLogger, derpDialer N.Dialer, queryOptions adapter.DNSQueryOptions, wireGuardOptions *option.DialerOptions) (tailscale.Environment, error) {
 	networkManager := service.FromContext[adapter.NetworkManager](ctx)
 	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
-	if platformInterface != nil && platformInterface.UsePlatformNetworkInterfaces() {
+	if networkManager.InterfaceMonitor() == nil || platformInterface != nil && platformInterface.UsePlatformNetworkInterfaces() {
 		err := networkManager.UpdateInterfaces()
 		if err != nil {
 			return tailscale.Environment{}, err

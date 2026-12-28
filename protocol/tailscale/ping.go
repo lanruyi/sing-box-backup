@@ -13,11 +13,6 @@ import (
 )
 
 func (t *Endpoint) StartTailscalePing(ctx context.Context, peerIP string, send func(*adapter.TailscalePingResult) error) error {
-	ctx, cancel, err := t.ActiveContext(ctx)
-	if err != nil {
-		return err
-	}
-	defer cancel()
 	ip, err := netip.ParseAddr(peerIP)
 	if err != nil {
 		return err

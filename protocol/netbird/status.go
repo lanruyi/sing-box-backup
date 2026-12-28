@@ -25,6 +25,9 @@ func (e *Endpoint) vpnStatus(snapshot *netbird.Snapshot) adapter.VPNStatus {
 		ProtocolName: C.VPNNetBird,
 		Suspended:    snapshot.Suspended,
 	}
+	if snapshot.Suspended {
+		return status
+	}
 	if snapshot.Error != nil && !E.IsClosed(snapshot.Error) {
 		status.Error = snapshot.Error.Error()
 	}

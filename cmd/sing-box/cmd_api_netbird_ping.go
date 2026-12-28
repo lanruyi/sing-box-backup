@@ -29,7 +29,7 @@ func runAPINetBirdPing(selector string) error {
 		return err
 	}
 	defer clientConn.Close()
-	endpoint, err := fetchNetBirdStatus(client, true)
+	endpoint, err := fetchNetBirdStatus(client)
 	if err != nil {
 		return err
 	}

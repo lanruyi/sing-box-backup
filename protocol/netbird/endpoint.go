@@ -17,7 +17,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/endpoint"
-	"github.com/sagernet/sing-box/common/clientcert"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
@@ -72,9 +71,7 @@ type Endpoint struct {
 	stateDirectory  string
 	systemInterface bool
 	onDemand        bool
-	activeDone      common.TypedValue[chan struct{}]
 	exitNode        string
-	certificates    []clientcert.Source
 	client          *netbird.Client
 	deviceOptions   device.Options
 	device          device.Device
@@ -156,11 +153,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		deviceLogin = netbird.DeviceLoginFallback
 	}
 
-	certificates, err := newPostureCertificates(ctx, options.PostureCertificates)
-	if err != nil {
-		return nil, err
-	}
-
 	client := netbird.NewClient(netbird.Options{
 		Hostname:        hostname,
 		AppName:         "sing-box",
@@ -195,31 +187,28 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		systemInterface: options.System,
 		onDemand:        options.OnDemand,
 		exitNode:        options.ExitNode,
-		certificates:    certificates,
 		client:          client,
 	}
-	netbirdEndpoint.activeDone.Store(make(chan struct{}))
 	netbirdEndpoint.deviceOptions = device.Options{
-		Context:              ctx,
-		Logger:               logger,
-		System:               options.System,
-		Handler:              netbirdEndpoint,
-		TCPCongestionControl: options.CongestionControl,
-		UDPTimeout:           cmp.Or(time.Duration(options.UDPTimeout), C.UDPTimeout),
-		ICMPTimeout:          C.ICMPTimeout,
-		UDPMapping:           tun.NATMapping(options.UDPMapping),
-		UDPFiltering:         tun.NATFiltering(options.UDPFiltering),
-		UDPNATMax:            options.UDPNATMax,
-		InterfaceFinder:      networkManager.InterfaceFinder(),
-		Name:                 options.Name,
-		NamePrefix:           "netbird",
-		MTU:                  mtu,
-		PacketFrontHeadroom:  netbird.PacketFrontHeadroom,
-		PacketRearHeadroom:   netbird.PacketRearHeadroom,
-		RouteByDestination:   client.OutboundQueue,
-		StackFlow:            netbirdEndpoint.isStackFlow,
-		InterfaceRoute:       true,
-		Configuration:        device.Configuration{MTU: mtu},
+		Context:             ctx,
+		Logger:              logger,
+		System:              options.System,
+		Handler:             netbirdEndpoint,
+		UDPTimeout:          cmp.Or(time.Duration(options.UDPTimeout), C.UDPTimeout),
+		ICMPTimeout:         C.ICMPTimeout,
+		UDPMapping:          tun.NATMapping(options.UDPMapping),
+		UDPFiltering:        tun.NATFiltering(options.UDPFiltering),
+		UDPNATMax:           options.UDPNATMax,
+		InterfaceFinder:     networkManager.InterfaceFinder(),
+		Name:                options.Name,
+		NamePrefix:          "netbird",
+		MTU:                 mtu,
+		PacketFrontHeadroom: netbird.PacketFrontHeadroom,
+		PacketRearHeadroom:  netbird.PacketRearHeadroom,
+		RouteByDestination:  client.OutboundQueue,
+		StackFlow:           netbirdEndpoint.isStackFlow,
+		InterfaceRoute:      true,
+		Configuration:       device.Configuration{MTU: mtu},
 	}
 	return netbirdEndpoint, nil
 }
@@ -262,10 +251,6 @@ func (e *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		scope.Add(tunnelDevice.Close)
 		tunnelDevice.SetPacketWriter(func(packetBuffers []*buf.Buffer) error {
-			if e.activeDone.Load() == nil {
-				buf.ReleaseMulti(packetBuffers)
-				return nil
-			}
 			e.client.WriteBuffers(packetBuffers)
 			return nil
 		})
@@ -345,11 +330,6 @@ func (e *Endpoint) OnDemand() bool {
 }
 
 func (e *Endpoint) SetKeepIdleConnections(keep bool) {
-	if keep {
-		e.activeDone.CompareAndSwap(nil, make(chan struct{}))
-	} else if done := e.activeDone.Swap(nil); done != nil {
-		close(done)
-	}
 	e.client.SetSuspended(!keep)
 }
 
@@ -357,23 +337,19 @@ func (e *Endpoint) prepareDial(ctx context.Context) error {
 	if !e.started.Load() {
 		return netbird.ErrNotReady
 	}
-	activeDone := e.activeDone.Load()
-	if activeDone == nil {
-		return endpoint.ErrSuspended
-	}
 	var timeout <-chan time.Time
 	for {
 		snapshot := e.client.Snapshot()
-		if snapshot.Online {
+		switch {
+		case snapshot.Suspended:
+			return endpoint.ErrSuspended
+		case snapshot.Online:
 			return nil
-		}
-		if snapshot.Error != nil {
+		case snapshot.Error != nil:
 			return snapshot.Error
-		}
-		if snapshot.Challenge != nil {
+		case snapshot.Challenge != nil:
 			return endpoint.ErrLoginRequired
-		}
-		if !e.onDemand {
+		case !e.onDemand:
 			return netbird.ErrNotReady
 		}
 		if timeout == nil {
@@ -382,14 +358,9 @@ func (e *Endpoint) prepareDial(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-activeDone:
-			return endpoint.ErrSuspended
 		case <-timeout:
 			return context.DeadlineExceeded
 		case <-snapshot.Changed:
-			if e.activeDone.Load() != activeDone {
-				return endpoint.ErrSuspended
-			}
 		}
 	}
 }
@@ -511,7 +482,7 @@ func (e *Endpoint) DetachReturn(returnPath tun.Return) error {
 }
 
 func (e *Endpoint) WritePackets(packets [][]byte) error {
-	if !e.started.Load() || e.activeDone.Load() == nil {
+	if !e.started.Load() || e.client.Snapshot().Suspended {
 		return netbird.ErrNotReady
 	}
 	e.client.WritePackets(packets)

@@ -160,14 +160,6 @@ func (t *Endpoint) NewConnectionEx(_ context.Context, conn net.Conn, source M.So
 	}
 	switch service {
 	case tailscale.LocalServiceSSH:
-		active, cancel, err := t.ActiveContext(ctx)
-		if err != nil {
-			N.CloseOnHandshakeFailure(conn, onClose, err)
-			return
-		}
-		defer cancel()
-		stop := context.AfterFunc(active, func() { conn.Close() })
-		defer stop()
 		t.logger.InfoContext(ctx, "inbound SSH connection from ", source)
 		t.sshServer.HandleConnection(conn, source.AddrPort(), destination.AddrPort())
 		if onClose != nil {

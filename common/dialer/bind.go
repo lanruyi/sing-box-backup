@@ -6,7 +6,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/listener"
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
@@ -21,12 +20,7 @@ func (d *DefaultDialer) BindInterface() string {
 func (d *DefaultDialer) InterfaceFinder(ctx context.Context) (control.InterfaceFinder, tun.DefaultInterfaceMonitor, error) {
 	if d.netns != "" {
 		manager := service.FromContext[adapter.NetworkNamespaceManager](ctx)
-		finder, monitor, err := manager.InterfaceFinder(d.netns)
-		if err != nil && C.IsLinux {
-			pending := newNamespaceMonitor(ctx, manager, d.netns, err)
-			return pending, pending, nil
-		}
-		return finder, monitor, err
+		return manager.InterfaceFinder(d.netns)
 	}
 	return d.networkManager.InterfaceFinder(), d.networkManager.InterfaceMonitor(), nil
 }

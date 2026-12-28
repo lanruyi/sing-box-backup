@@ -223,7 +223,7 @@ func (d *DefaultDialer) serialInterfaceControl(strategy C.NetworkStrategy, selec
 	return func(network, address string, conn syscall.RawConn) error {
 		primaryInterfaces, fallbackInterfaces, defaultInterface := selectInterfaces(d.networkManager, strategy, d.networkType, d.fallbackNetworkType)
 		if len(primaryInterfaces)+len(fallbackInterfaces) == 0 {
-			return E.Cause(syscall.ENETDOWN, "no available network interface")
+			return E.New("no available network interface")
 		}
 		var errors []error
 		for _, networkInterfaces := range [][]adapter.NetworkInterface{primaryInterfaces, fallbackInterfaces} {
